@@ -1,4 +1,4 @@
-# 高速公路雾天图像扩散复原与拥堵检测系统设计与实现
+﻿# 高速公路雾天图像扩散复原与拥堵检测系统设计与实现
 
 面向高速公路雾天高视角监控与无人机巡查场景，构建集 **像素空间条件残差扩散复原（x0）**、**轻量透射率自预测与物理置信度分区**、**冻结 Faster R-CNN（ResNet50-FPN）车辆检测** 与 **ROI 空间占用率拥堵分级** 于一体的端到端原型系统。
 
@@ -74,7 +74,7 @@ python system/app.py
 python restore/train.py --epochs 60 --crop 256 --batch-size 4 --amp --pred-type x0
 
 # 3. 批量评测复原 + 检测 mAP
-python system/eval_restore_detect.py --mode restored --split test --steps 4
+python system/eval_restore_detect.py --mode restored --split test --steps 8
 
 # 4. 生成论文第四章全套高清图表
 python tools/make_thesis_figures.py
