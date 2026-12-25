@@ -1,0 +1,30 @@
+{
+  "mode": "clean",
+  "split": "test",
+  "steps": 4,
+  "ckpt_dehaze": "D:\\bishe\\uav_restore_project\\runs\\diff_256px_b64\\last.pth",
+  "ckpt_det": "D:\\bishe\\uav_restore_project\\runs\\frcnn_r50_clean\\last.pth",
+  "n_images": 2000,
+  "n_dets": 124520,
+  "ms_per_image": 43.3,
+  "restore_ms_per_image": 0.0,
+  "detect_ms_per_image": 18.5,
+  "overall": {
+    "mAP": 0.4183431519147179,
+    "AP50": 0.6451011874060855,
+    "AP75": 0.4741180111558552,
+    "APs": 0.10047959357863535,
+    "APm": 0.38124115677918535,
+    "APl": 0.643835284551908
+  },
+  "per_class_AP": {
+    "car": 0.4834951267441075,
+    "truck": 0.23876488600832127,
+    "bus": 0.5327694429917249
+  },
+  "per_class_AP50": {
+    "car": 0.7805047337056326,
+    "truck": 0.4025967729308849,
+    "bus": 0.7522020555817391
+  }
+}
