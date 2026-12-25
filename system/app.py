@@ -35,6 +35,11 @@ IMG_H = 260                       # 所有图像框统一高度（贴 16:9 横�
 BOX_COLOR = (60, 220, 60)
 ROI_COLOR = (255, 200, 0)
 DEMO_DIR = _HERE / "w0_logs" / "demo_examples"
+VIEW_MODES = {
+    "高视角俯拍（论文主模型）": "aerial",
+    "低视角平拍（COCO 车辆扩展）": "street",
+}
+DEFAULT_VIEW = "高视角俯拍（论文主模型）"
 
 _pipe: DehazeDetectPipeline | None = None
 _load_error = ""
@@ -79,18 +84,31 @@ def header_html() -> str:
 
 # ────────────────────────────── 绘图 ──────────────────────────────
 
+def _norm_roi(roi) -> tuple[float, float, float, float]:
+    """兼容 (top, bot) 与 (top, bot, left, right) 两种 ROI 传入格式。"""
+    if len(roi) == 2:
+        return (float(roi[0]), float(roi[1]), 0.0, 1.0)
+    return (float(roi[0]), float(roi[1]), float(roi[2]), float(roi[3]))
+
+
 def draw_boxes(pil: Image.Image, boxes, labels, scores,
-               roi: tuple[float, float] | None = None) -> Image.Image:
+               roi: tuple | None = None,
+               merge_classes: bool = True) -> Image.Image:
     arr = np.array(pil.convert("RGB"))
     h, w = arr.shape[:2]
     if roi is not None:
-        y0, y1 = int(roi[0] * h), int(roi[1] * h)
-        cv2.rectangle(arr, (0, y0), (w - 1, y1), ROI_COLOR, 2)
-        cv2.putText(arr, "ROI", (6, max(y0 + 16, 18)),
+        rt, rb, rl, rr = _norm_roi(roi)
+        x0, x1 = int(rl * w), max(int(rr * w) - 1, 1)
+        y0, y1 = int(rt * h), max(int(rb * h) - 1, 1)
+        cv2.rectangle(arr, (x0, y0), (x1, y1), ROI_COLOR, 2)
+        cv2.putText(arr, "ROI", (x0 + 6, max(y0 + 16, 18)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, ROI_COLOR, 2, cv2.LINE_AA)
     for (x1, y1, x2, y2), lb, sc in zip(boxes, labels, scores):
         cv2.rectangle(arr, (int(x1), int(y1)), (int(x2), int(y2)), BOX_COLOR, 2)
-        name = CLASSES[int(lb)] if 0 <= int(lb) < len(CLASSES) else str(lb)
+        if merge_classes:
+            name = "vehicle"
+        else:
+            name = CLASSES[int(lb)] if 0 <= int(lb) < len(CLASSES) else str(lb)
         cv2.putText(arr, f"{name} {sc:.2f}", (int(x1), max(int(y1) - 5, 11)),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.45, BOX_COLOR, 1, cv2.LINE_AA)
     return Image.fromarray(arr)
@@ -128,35 +146,39 @@ MASK_MAX_SIDE = 1024               # 占用率掩膜的最大边长（大图先�
 def congestion(boxes, labels, ori_hw, roi):
     """ROI 内的车辆计数、空间占用率与拥堵分级。
 
-    计数口径：框中心落在 ROI 内的车辆。
+    计数口径：框中心落在 ROI 内的车辆（统一按车辆统计，不区分细分子类）。
     占用率口径：这些车辆框**裁剪到 ROI 内**后的**并集面积** ÷ ROI 面积。
       · 裁剪：框超出 ROI 的部分不计入；
       · 并集：相邻/重叠的框不重复计面积。
     因此占用率严格落在 [0, 1]。
     """
     H, W = ori_hw
-    y0, y1 = roi[0] * H, roi[1] * H
-    roi_area = max((y1 - y0) * W, 1.0)
+    rt, rb, rl, rr = _norm_roi(roi)
+    y0, y1 = rt * H, rb * H
+    x0, x1 = rl * W, rr * W
+    roi_area = max((y1 - y0) * (x1 - x0), 1.0)
     cnt = 0
     cls_cnt = {c: 0 for c in CLASSES}
     kept = []
-    for (x1, by1, x2, by2), lb in zip(boxes, labels):
-        if not (y0 <= (by1 + by2) / 2 <= y1):
+    for (bx1, by1, bx2, by2), lb in zip(boxes, labels):
+        cx = (bx1 + bx2) / 2
+        cy = (by1 + by2) / 2
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
             continue
         cnt += 1
-        kept.append((x1, by1, x2, by2))
+        kept.append((bx1, by1, bx2, by2))
         cn = CLASSES[int(lb)] if 0 <= int(lb) < len(CLASSES) else "?"
         cls_cnt[cn] = cls_cnt.get(cn, 0) + 1
 
     occ = 0.0
-    if kept and y1 > y0:
+    if kept and y1 > y0 and x1 > x0:
         s = min(1.0, MASK_MAX_SIDE / max(H, W, 1))
         mh = max(1, int(round((y1 - y0) * s)))
-        mw = max(1, int(round(W * s)))
+        mw = max(1, int(round((x1 - x0) * s)))
         mask = np.zeros((mh, mw), dtype=bool)
-        for x1, by1, x2, by2 in kept:
-            cx1 = int(round(max(x1, 0.0) * s))
-            cx2 = int(round(min(x2, W) * s))
+        for bx1, by1, bx2, by2 in kept:
+            cx1 = int(round((max(bx1, x0) - x0) * s))
+            cx2 = int(round((min(bx2, x1) - x0) * s))
             cy1 = int(round((max(by1, y0) - y0) * s))
             cy2 = int(round((min(by2, y1) - y0) * s))
             if cx2 > cx1 and cy2 > cy1:
@@ -174,13 +196,11 @@ def congestion(boxes, labels, ori_hw, roi):
 
 
 def fmt_stats(st, timing=None) -> str:
-    parts = "　".join(f"{k} {v}" for k, v in st["cls"].items() if v > 0) or "—"
     head = (f'<div style="background:{st["color"]};color:#fff;padding:10px 16px;'
             f'border-radius:8px;font-size:18px;font-weight:600;margin:12px 0 8px">'
             f'{st["emoji"]} {st["level"]}　·　占用率 {st["occupancy"] * 100:.1f}%</div>')
     rows = [
         f"| ROI 内车辆 | **{st['count']}** 辆 |",
-        f"| 分车型 | {parts} |",
         f"| 空间占用率 | **{st['occupancy'] * 100:.1f}%** |",
         f"| 车辆密度 | {st['density']:.1f} 辆/百万像素 |",
     ]
@@ -192,16 +212,20 @@ def fmt_stats(st, timing=None) -> str:
 
 # ────────────────────────────── 回调 ──────────────────────────────
 
-def process_single(img, steps, mode, show_conf, roi_top, roi_bot):
+def process_single(img, steps, mode, show_conf,
+                   roi_top, roi_bot, roi_left=0.0, roi_right=1.0,
+                   score_thr=0.50, view_label=DEFAULT_VIEW):
     if img is None:
         return (None, None, None, None, "请先上传或选择一张雾图。")
-    if roi_bot <= roi_top:
-        return (None, None, None, None, "ROI 下边界必须大于上边界。")
+    if roi_bot <= roi_top or roi_right <= roi_left:
+        return (None, None, None, None, "ROI 下边界须大于上边界，且右边界须大于左边界。")
 
     use_r = (mode == "复原后检测")
     pipe = get_pipe(steps)
-    r = pipe.run(img, mode="restored" if use_r else "hazy")
-    roi = (roi_top, roi_bot)
+    vm = VIEW_MODES.get(view_label, "aerial")
+    r = pipe.run(img, mode="restored" if use_r else "hazy",
+                 score_thr=float(score_thr), view_mode=vm)
+    roi = (roi_top, roi_bot, roi_left, roi_right)
 
     base = r["restored"] if use_r and r.get("restored") is not None else r["hazy"]
     det_img = draw_boxes(base, r["boxes"], r["labels"], r["scores"], roi=roi)
@@ -229,16 +253,19 @@ def lock_steps(mode):
     return gr.update(interactive=(mode == "复原后检测"))
 
 
-def process_compare(img, steps, roi_top=0.30, roi_bot=0.90):
+def process_compare(img, steps, roi_top=0.30, roi_bot=0.90,
+                    roi_left=0.0, roi_right=1.0, score_thr=0.50,
+                    view_label=DEFAULT_VIEW):
     if img is None:
         return None, None, "请先上传或选择一张雾图。"
-    if roi_bot <= roi_top:
-        return None, None, "ROI 下边界必须大于上边界。"
+    if roi_bot <= roi_top or roi_right <= roi_left:
+        return None, None, "ROI 下边界须大于上边界，且右边界须大于左边界。"
     pipe = get_pipe(steps)
-    roi = (roi_top, roi_bot)
+    roi = (roi_top, roi_bot, roi_left, roi_right)
+    vm = VIEW_MODES.get(view_label, "aerial")
     out = {}
     for m in ("hazy", "restored"):
-        r = pipe.run(img, mode=m)
+        r = pipe.run(img, mode=m, score_thr=float(score_thr), view_mode=vm)
         vis = draw_boxes(r["restored"] if m == "restored" else r["hazy"],
                          r["boxes"], r["labels"], r["scores"], roi=roi)
         out[m] = (vis, congestion(r["boxes"], r["labels"], r["ori_shape"], roi))
@@ -268,13 +295,16 @@ def _open_video_writer(out_path: Path, fps: float, size: tuple[int, int]):
     raise RuntimeError(f"无法创建视频写入器：{out_path}")
 
 
-def process_video(path, steps, max_frames, roi_top, roi_bot,
+def process_video(path, steps, max_frames,
+                  roi_top, roi_bot, roi_left=0.0, roi_right=1.0,
+                  score_thr=0.50, view_label=DEFAULT_VIEW,
                   progress=gr.Progress()):
     if not path:
         return None, "请先上传一段视频。"
-    if roi_bot <= roi_top:
-        return None, "ROI 下边界必须大于上边界。"
+    if roi_bot <= roi_top or roi_right <= roi_left:
+        return None, "ROI 下边界须大于上边界，且右边界须大于左边界。"
     pipe = get_pipe(steps)
+    vm = VIEW_MODES.get(view_label, "aerial")
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         return None, "无法打开视频文件。"
@@ -285,13 +315,14 @@ def process_video(path, steps, max_frames, roi_top, roi_bot,
     import time
     out_path = _HERE / "w0_logs" / f"gui_output_{int(time.time())}.mp4"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    writer, roi, occs = None, (roi_top, roi_bot), []
+    writer, roi, occs = None, (roi_top, roi_bot, roi_left, roi_right), []
     for i in range(n):
         ok, frame = cap.read()
         if not ok:
             break
         pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-        r = pipe.run(pil, mode="restored")
+        r = pipe.run(pil, mode="restored", score_thr=float(score_thr),
+                     view_mode=vm)
         vis = draw_boxes(r["restored"], r["boxes"], r["labels"],
                          r["scores"], roi=roi)
         occs.append(congestion(r["boxes"], r["labels"],
@@ -343,12 +374,23 @@ def build() -> gr.Blocks:
                         show_conf = gr.Checkbox(value=True, label="显示置信度分区")
                         btn = gr.Button("开始处理", variant="primary", size="lg")
                         with gr.Accordion("高级参数设置", open=False):
-                            gr.Markdown("**ROI（统计区域）**：只统计两条边界之间的车辆，"
-                                        "用于排除天空与无关区域。")
+                            gr.Markdown("**ROI（统计区域）**：只统计黄框范围内的车辆，"
+                                        "可收窄上下左右边界以贴合路面。")
                             roi_top = gr.Slider(0.0, 0.95, value=0.30, step=0.05,
-                                                label="上边界")
+                                                label="ROI 上边界")
                             roi_bot = gr.Slider(0.05, 1.0, value=0.90, step=0.05,
-                                                label="下边界")
+                                                label="ROI 下边界")
+                            roi_left = gr.Slider(0.0, 0.95, value=0.0, step=0.05,
+                                                 label="ROI 左边界")
+                            roi_right = gr.Slider(0.05, 1.0, value=1.0, step=0.05,
+                                                  label="ROI 右边界")
+                            score_thr = gr.Slider(0.15, 0.85, value=0.50, step=0.05,
+                                                  label="检测置信度阈值",
+                                                  info="越低检出越多，默认 0.50")
+                            view_mode = gr.Radio(
+                                list(VIEW_MODES.keys()), value=DEFAULT_VIEW,
+                                label="拍摄视角适配",
+                                info="高空/高点监控选俯拍；路侧平拍网图切低视角")
                         stats = gr.Markdown("等待输入…")
 
                     # ---------- 右：2×2 显示 ----------
@@ -365,7 +407,9 @@ def build() -> gr.Blocks:
                                                 height=IMG_H, interactive=False)
 
                 btn.click(process_single,
-                          [inp, steps, mode, show_conf, roi_top, roi_bot],
+                          [inp, steps, mode, show_conf,
+                           roi_top, roi_bot, roi_left, roi_right,
+                           score_thr, view_mode],
                           [out_restored, out_det, out_conf, out_diff, stats])
                 # 动态联动
                 show_conf.change(toggle_conf, show_conf, out_conf)
@@ -384,6 +428,15 @@ def build() -> gr.Blocks:
                                                label="ROI 上边界")
                             roi_b2 = gr.Slider(0.05, 1.0, value=0.90, step=0.05,
                                                label="ROI 下边界")
+                            roi_l2 = gr.Slider(0.0, 0.95, value=0.0, step=0.05,
+                                               label="ROI 左边界")
+                            roi_r2 = gr.Slider(0.05, 1.0, value=1.0, step=0.05,
+                                               label="ROI 右边界")
+                            thr2 = gr.Slider(0.15, 0.85, value=0.50, step=0.05,
+                                             label="检测置信度阈值")
+                            vm2 = gr.Radio(
+                                list(VIEW_MODES.keys()), value=DEFAULT_VIEW,
+                                label="拍摄视角适配")
                         btn2 = gr.Button("跑对照", variant="primary", size="lg")
                         stats2 = gr.Markdown("等待输入…")
                     with gr.Column(scale=2):
@@ -392,7 +445,8 @@ def build() -> gr.Blocks:
                                           height=IMG_H, interactive=False)
                             b2 = gr.Image(label="② 复原后检测（本方法）",
                                           height=IMG_H, interactive=False)
-                btn2.click(process_compare, [inp2, steps2, roi_t2, roi_b2],
+                btn2.click(process_compare,
+                           [inp2, steps2, roi_t2, roi_b2, roi_l2, roi_r2, thr2, vm2],
                            [a2, b2, stats2])
 
             # ═══════════════ ③ 视频处理 ═══════════════
@@ -412,11 +466,22 @@ def build() -> gr.Blocks:
                                                label="ROI 上边界")
                             roi_b3 = gr.Slider(0.05, 1.0, value=0.90, step=0.05,
                                                label="ROI 下边界")
+                            roi_l3 = gr.Slider(0.0, 0.95, value=0.0, step=0.05,
+                                               label="ROI 左边界")
+                            roi_r3 = gr.Slider(0.05, 1.0, value=1.0, step=0.05,
+                                               label="ROI 右边界")
+                            thr3 = gr.Slider(0.15, 0.85, value=0.50, step=0.05,
+                                             label="检测置信度阈值")
+                            vm3 = gr.Radio(
+                                list(VIEW_MODES.keys()), value=DEFAULT_VIEW,
+                                label="拍摄视角适配")
                         btn3 = gr.Button("开始处理视频", variant="primary", size="lg")
                         stats3 = gr.Markdown("等待输入…")
                     with gr.Column(scale=2):
                         vid_out = gr.Video(label="处理结果")
-                btn3.click(process_video, [vid, steps3, maxf, roi_t3, roi_b3],
+                btn3.click(process_video,
+                           [vid, steps3, maxf, roi_t3, roi_b3, roi_l3, roi_r3,
+                            thr3, vm3],
                            [vid_out, stats3])
 
             # ═══════════════ ④ 说明 ═══════════════

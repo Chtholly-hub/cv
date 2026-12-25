@@ -28,11 +28,20 @@ from PIL import Image
 _HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(_HERE))
 
+from torchvision.models.detection import (
+    FasterRCNN_ResNet50_FPN_Weights,
+    fasterrcnn_resnet50_fpn,
+)
+
 from data.hazydet import PAD_VALUE, TARGET_LONG  # noqa: E402
 from det.data import CLASSES, LABEL_OFFSET, HazyDetDetection  # noqa: E402
 from det.eval import restore_boxes  # noqa: E402
 from det.train import build_model as build_detector  # noqa: E402
 from restore.model import DehazeModel, Diffusion  # noqa: E402
+
+# COCO 预训练类别中的机动车索引（仅用于低视角平拍演示扩展模式）：
+# 3=car, 4=motorcycle, 6=bus, 8=truck
+COCO_VEHICLE_MAP = {3: 0, 4: 0, 6: 2, 8: 1}  # 映射到 car/truck/bus (0/1/2)
 
 
 class DehazeDetectPipeline:
@@ -90,6 +99,20 @@ class DehazeDetectPipeline:
         for p in self.detector.parameters():
             p.requires_grad_(False)
 
+        # --- 低视角平拍扩展检测器（懒加载，默认不占显存）---
+        self._coco_detector = None
+
+    def _get_coco_detector(self):
+        if self._coco_detector is None:
+            m = fasterrcnn_resnet50_fpn(
+                weights=FasterRCNN_ResNet50_FPN_Weights.COCO_V1,
+                min_size=640, max_size=640, box_detections_per_img=200,
+            ).to(self.device).eval()
+            for p in m.parameters():
+                p.requires_grad_(False)
+            self._coco_detector = m
+        return self._coco_detector
+
     # ---------------------------------------------------------- 预处理
     @staticmethod
     def _prepare(img: Image.Image) -> tuple[torch.Tensor, float, tuple, tuple]:
@@ -130,13 +153,29 @@ class DehazeDetectPipeline:
 
     # ---------------------------------------------------------- 检测
     @torch.no_grad()
-    def detect(self, img640: torch.Tensor) -> dict:
+    def detect(self, img640: torch.Tensor, view_mode: str = "aerial") -> dict:
         """img640: [3,640,640] 值域 [0,1] → 640 坐标系下的预测。
 
-        torchvision 检测模型的接口就是"一个张量列表"，每项 [3,H,W]。
+        view_mode:
+          - 'aerial'（默认，论文主模型）：HazyDet 清晰图微调并冻结的 Faster R-CNN
+          - 'street'（演示扩展）：COCO 预训练 Faster R-CNN，仅保留机动车类别
         """
         if img640.dim() == 4:                 # 容错：误传了 [1,3,H,W]
             img640 = img640[0]
+        if view_mode == "street":
+            raw = self._get_coco_detector()([img640.to(self.device)])[0]
+            lbs = raw["labels"]
+            keep = torch.zeros_like(lbs, dtype=torch.bool)
+            mapped = torch.zeros_like(lbs)
+            for coco_id, cls_id in COCO_VEHICLE_MAP.items():
+                m = lbs == coco_id
+                keep |= m
+                mapped[m] = cls_id + LABEL_OFFSET
+            return {
+                "boxes": raw["boxes"][keep],
+                "labels": mapped[keep],
+                "scores": raw["scores"][keep],
+            }
         return self.detector([img640.to(self.device)])[0]
 
     # ---------------------------------------------------------- 批量复原
@@ -171,14 +210,16 @@ class DehazeDetectPipeline:
     # ---------------------------------------------------------- 主流程
     @torch.no_grad()
     def run(self, hazy_pil: Image.Image, mode: str = "restored",
-            score_thr: float | None = None, return_images: bool = True) -> dict:
+            score_thr: float | None = None, return_images: bool = True,
+            view_mode: str = "aerial") -> dict:
         """完整流程。
 
         mode: 'restored' 先复原再检测 | 'hazy' 直接检测 | 'clean' 用清晰图检测
+        view_mode: 'aerial' 高视角俯拍主模型 | 'street' 低视角平拍扩展模型
         """
         thr = self.score_thr if score_thr is None else score_thr
         img640, scale, new_hw, ori_hw = self._prepare(hazy_pil)
-        res: dict = {"mode": mode, "scale": scale,
+        res: dict = {"mode": mode, "view_mode": view_mode, "scale": scale,
                      "new_shape": new_hw, "ori_shape": ori_hw}
 
         # 1) 复原
@@ -196,7 +237,7 @@ class DehazeDetectPipeline:
 
         # 2) 检测
         t0 = time.time()
-        pred = self.detect(det_input)
+        pred = self.detect(det_input, view_mode=view_mode)
         if self.device.type == "cuda":
             torch.cuda.synchronize()
         res["detect_ms"] = (time.time() - t0) * 1000
