@@ -1,0 +1,31 @@
+# Python / IDE
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.vscode/
+.idea/
+*.egg-info/
+
+# Large model checkpoints (>100 MB, exceed GitHub file limit)
+runs/**/*.pth
+runs/**/*.pt
+runs/**/*.ckpt
+runs/**/*.bin
+*.safetensors
+
+# Large cached images, temporary logs, videos, and Office binaries
+w0_logs/restored_cache/
+w0_logs/restored_cache_notrans/
+w0_logs/gui_live/
+w0_logs/min_pdf/
+w0_logs/demo_examples/
+w0_logs/*.log
+w0_logs/*.txt
+*.mp4
+*.avi
+*.docx
+*.doc
+*.zip
+*.tar
+*.gz
