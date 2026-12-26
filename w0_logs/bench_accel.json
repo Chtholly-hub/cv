@@ -1,0 +1,53 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5070",
+  "fog_gate": {
+    "n_pairs": 200,
+    "gate_ms": 3.67,
+    "clean_mean_t": 0.8321,
+    "hazy_mean_t": 0.5566,
+    "recommended": {
+      "metric": "mean_t",
+      "threshold": 0.78,
+      "clean_skip_rate": 0.865,
+      "hazy_false_skip_rate": 0.035,
+      "accuracy": 0.915
+    }
+  },
+  "detect_ms": 16.39,
+  "clear_e2e_ms": 20.06,
+  "clear_e2e_fps": 49.85,
+  "restore_benchmarks": [
+    {
+      "name": "FP32 (基线对照)",
+      "restore_ms": 475.21,
+      "std_ms": 7.09,
+      "fps": 2.1,
+      "peak_vram_mb": 8128.8,
+      "mae_vs_fp32": 0.0
+    },
+    {
+      "name": "AMP-FP16 (当前默认)",
+      "restore_ms": 351.91,
+      "std_ms": 5.09,
+      "fps": 2.84,
+      "peak_vram_mb": 8201.9,
+      "mae_vs_fp32": 7.6e-05
+    },
+    {
+      "name": "AMP-BF16",
+      "restore_ms": 355.57,
+      "std_ms": 5.92,
+      "fps": 2.81,
+      "peak_vram_mb": 8204.0,
+      "mae_vs_fp32": 0.000424
+    },
+    {
+      "name": "AMP-FP16 + NHWC",
+      "restore_ms": 491.64,
+      "std_ms": 6.99,
+      "fps": 2.03,
+      "peak_vram_mb": 1923.1,
+      "mae_vs_fp32": 7.6e-05
+    }
+  ]
+}

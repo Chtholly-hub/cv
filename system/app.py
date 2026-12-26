@@ -214,7 +214,8 @@ def fmt_stats(st, timing=None) -> str:
 
 def process_single(img, steps, mode, show_conf,
                    roi_top, roi_bot, roi_left=0.0, roi_right=1.0,
-                   score_thr=0.50, view_label=DEFAULT_VIEW):
+                   score_thr=0.50, view_label=DEFAULT_VIEW,
+                   fog_gate=True):
     if img is None:
         return (None, None, None, None, "请先上传或选择一张雾图。")
     if roi_bot <= roi_top or roi_right <= roi_left:
@@ -224,7 +225,8 @@ def process_single(img, steps, mode, show_conf,
     pipe = get_pipe(steps)
     vm = VIEW_MODES.get(view_label, "aerial")
     r = pipe.run(img, mode="restored" if use_r else "hazy",
-                 score_thr=float(score_thr), view_mode=vm)
+                 score_thr=float(score_thr), view_mode=vm,
+                 fog_gate=bool(fog_gate))
     roi = (roi_top, roi_bot, roi_left, roi_right)
 
     base = r["restored"] if use_r and r.get("restored") is not None else r["hazy"]
@@ -234,11 +236,16 @@ def process_single(img, steps, mode, show_conf,
     if show_conf and r.get("transmission") is not None:
         conf_img = draw_confidence(det_img, r["transmission"], thr=0.3)
     change_img = (draw_change(r["restored"], r["hazy"])
-                  if use_r and r.get("restored") is not None else None)
+                  if use_r and r.get("restored") is not None and not r.get("skipped_restore")
+                  else None)
 
     st = congestion(r["boxes"], r["labels"], r["ori_shape"], roi)
     txt = fmt_stats(st, {"restore": r["restore_ms"], "detect": r["detect_ms"],
                          "total": r["total_ms"]})
+    if r.get("skipped_restore"):
+        mt = r.get("mean_t")
+        mt_s = f"（均值透射率 {mt:.3f} ≥ 0.78）" if mt is not None else ""
+        txt += f"\n\n> ☀️ **无雾门控已触发**{mt_s}：画面清晰，已自动跳过扩散复原直通检测。"
     deh, _ = default_ckpts()
     if not deh.exists():
         txt += "\n\n> ⚠️ **扩散模型尚未训练**：复原图为随机输出，数字仅供验证流程。"
@@ -372,6 +379,7 @@ def build() -> gr.Blocks:
                                         value="复原后检测", label="处理模式",
                                         info="不复原时跳过扩散模型，用于对照")
                         show_conf = gr.Checkbox(value=True, label="显示置信度分区")
+                        fog_gate = gr.Checkbox(value=True, label="无雾自动跳过复原（晴天提速至 ~50 FPS）")
                         btn = gr.Button("开始处理", variant="primary", size="lg")
                         with gr.Accordion("高级参数设置", open=False):
                             gr.Markdown("**ROI（统计区域）**：只统计黄框范围内的车辆，"
@@ -409,7 +417,7 @@ def build() -> gr.Blocks:
                 btn.click(process_single,
                           [inp, steps, mode, show_conf,
                            roi_top, roi_bot, roi_left, roi_right,
-                           score_thr, view_mode],
+                           score_thr, view_mode, fog_gate],
                           [out_restored, out_det, out_conf, out_diff, stats])
                 # 动态联动
                 show_conf.change(toggle_conf, show_conf, out_conf)
