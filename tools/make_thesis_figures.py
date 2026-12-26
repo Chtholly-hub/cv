@@ -7,6 +7,7 @@
   4. fig4_rddts_generalization.png 真实雾集 RDDTS（200 张）泛化对比
   5. fig5_train_curve.png         扩散复原模型 60 轮训练损失曲线
   6. fig6_ablation_notrans.png    透射率分支消融对比（若 diff_eval_notrans.json 存在则自动生成）
+  7. fig7_inference_accel.png     推理加速与无雾门控效率对比（若 bench_accel.json 存在则自动生成）
 """
 from __future__ import annotations
 
@@ -388,6 +389,68 @@ def fig6_ablation_notrans() -> None:
     print(f"已生成 {p}")
 
 
+def fig7_inference_accel() -> None:
+    ba = load_json(LOGS / "bench_accel.json")
+    if not ba:
+        print("跳过 fig7：缺少 bench_accel.json")
+        return
+
+    rows = ba["restore_benchmarks"]
+    det_ms = ba["detect_ms"]
+    clear_ms = ba["clear_e2e_ms"]
+
+    # 按直观展示顺序排列端到端耗时与 FPS
+    labels = [
+        "FP32\n(无半精度)",
+        "AMP-FP16\n+ NHWC",
+        "AMP-BF16\n(4 步雾天)",
+        "AMP-FP16\n(当前雾天默认)",
+        "无雾门控跳过\n(晴天端到端)",
+    ]
+    by_name = {r["name"]: r for r in rows}
+    e2e_ms = [
+        by_name["FP32 (基线对照)"]["restore_ms"] + det_ms,
+        by_name["AMP-FP16 + NHWC"]["restore_ms"] + det_ms,
+        by_name["AMP-BF16"]["restore_ms"] + det_ms,
+        by_name["AMP-FP16 (当前默认)"]["restore_ms"] + det_ms,
+        clear_ms,
+    ]
+    fps_vals = [1000.0 / m for m in e2e_ms]
+    colors = ["#8E9AAF", C_NOTRANS, "#5DA9E9", C_REST, C_GREEN]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.2, 4.5))
+    x = np.arange(len(labels))
+    w = 0.56
+
+    b1 = ax1.bar(x, e2e_ms, w, color=colors, alpha=0.93)
+    annotate_bars(ax1, b1, fmt="{:.1f}", fontsize=8.8, dy=8.0)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(labels, fontsize=8.8)
+    ax1.set_ylabel("端到端单图耗时 (ms) ↓", fontsize=10.2)
+    ax1.set_ylim(0, max(e2e_ms) * 1.18)
+    ax1.set_title("(a) 不同推理配置端到端单图耗时对比（RTX 5070）", fontsize=10.8, pad=10)
+    ax1.grid(axis="y", linestyle="--", alpha=0.35)
+
+    b2 = ax2.bar(x, fps_vals, w, color=colors, alpha=0.93)
+    annotate_bars(ax2, b2, fmt="{:.1f}", fontsize=8.8, dy=1.0)
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(labels, fontsize=8.8)
+    ax2.set_ylabel("端到端吞吐率 (FPS) ↑", fontsize=10.2)
+    ax2.set_ylim(0, max(fps_vals) * 1.18)
+    ax2.set_title("(b) 不同推理配置端到端帧率对比（晴天门控提速 18.4×）", fontsize=10.8, pad=10)
+    ax2.grid(axis="y", linestyle="--", alpha=0.35)
+
+    for ax in (ax1, ax2):
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+
+    plt.tight_layout()
+    p = OUT / "fig7_inference_accel.png"
+    fig.savefig(p, bbox_inches="tight")
+    plt.close(fig)
+    print(f"已生成 {p}")
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     fig1_main_comparison()
@@ -396,6 +459,7 @@ def main() -> None:
     fig4_rddts_generalization()
     fig5_train_curve()
     fig6_ablation_notrans()
+    fig7_inference_accel()
 
 
 if __name__ == "__main__":
