@@ -1,0 +1,110 @@
+[
+  {
+    "sampler": "ddim",
+    "schedule": "uniform",
+    "steps": 2,
+    "n_images": 200,
+    "restore_ms": 185.1,
+    "psnr": 24.45,
+    "ssim": 0.9161,
+    "mAP": 36.76,
+    "AP50": 57.12,
+    "APs": 7.16
+  },
+  {
+    "sampler": "ddim",
+    "schedule": "uniform",
+    "steps": 3,
+    "n_images": 200,
+    "restore_ms": 259.6,
+    "psnr": 24.9,
+    "ssim": 0.9187,
+    "mAP": 37.19,
+    "AP50": 57.82,
+    "APs": 7.44
+  },
+  {
+    "sampler": "ddim",
+    "schedule": "uniform",
+    "steps": 4,
+    "n_images": 200,
+    "restore_ms": 345.4,
+    "psnr": 25.07,
+    "ssim": 0.918,
+    "mAP": 37.12,
+    "AP50": 57.83,
+    "APs": 7.72
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "uniform",
+    "steps": 2,
+    "n_images": 200,
+    "restore_ms": 173.1,
+    "psnr": 24.45,
+    "ssim": 0.9161,
+    "mAP": 36.76,
+    "AP50": 57.15,
+    "APs": 7.19
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "uniform",
+    "steps": 3,
+    "n_images": 200,
+    "restore_ms": 258.9,
+    "psnr": 24.91,
+    "ssim": 0.914,
+    "mAP": 37.24,
+    "AP50": 57.76,
+    "APs": 7.82
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "uniform",
+    "steps": 4,
+    "n_images": 200,
+    "restore_ms": 344.4,
+    "psnr": 24.73,
+    "ssim": 0.9061,
+    "mAP": 36.82,
+    "AP50": 56.77,
+    "APs": 7.12
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "logsnr",
+    "steps": 2,
+    "n_images": 200,
+    "restore_ms": 173.1,
+    "psnr": 24.45,
+    "ssim": 0.9161,
+    "mAP": 36.76,
+    "AP50": 57.15,
+    "APs": 7.19
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "logsnr",
+    "steps": 3,
+    "n_images": 200,
+    "restore_ms": 257.3,
+    "psnr": 24.58,
+    "ssim": 0.9136,
+    "mAP": 37.09,
+    "AP50": 57.46,
+    "APs": 7.2
+  },
+  {
+    "sampler": "dpmsolver",
+    "schedule": "logsnr",
+    "steps": 4,
+    "n_images": 200,
+    "restore_ms": 344.8,
+    "psnr": 25.03,
+    "ssim": 0.9127,
+    "mAP": 36.95,
+    "AP50": 57.25,
+    "APs": 7.16
+  }
+]

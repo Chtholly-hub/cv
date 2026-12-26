@@ -397,3 +397,66 @@ class Diffusion:
             x = torch.sqrt(ac_prev) * x0 + dir_xt + noise
         out = hazy + x
         return (out, t_hat) if return_trans else out
+
+    @torch.no_grad()
+    def dpmsolver_sample(self, model, hazy, steps: int = 4,
+                         schedule: str = "logsnr",
+                         clamp_res: float | None = None,
+                         return_trans: bool = False,
+                         seed: int | None = None):
+        """二阶多步 DPM-Solver++ (2M) 采样器（针对 x0 数据预测参数化）。
+
+        参考 Lu et al., "DPM-Solver++: Fast Solver for Guided Sampling of
+        Diffusion Probabilistic Models" (2022), Eq.(11) & Algorithm 2。
+        """
+        b, _, h, w = hazy.shape
+        t_hat = model.transmission(hazy)
+        gen = (torch.Generator(device=hazy.device).manual_seed(int(seed))
+               if seed is not None else None)
+        x = torch.randn(b, 3, h, w, device=hazy.device, generator=gen)
+
+        alpha_all = self.sqrt_ac
+        sigma_all = self.sqrt_1mac
+        lam_all = torch.log(alpha_all.clamp(min=1e-12) / sigma_all.clamp(min=1e-12))
+
+        if schedule == "logsnr":
+            # 在 log-SNR 空间均匀取 steps 个离散时间步（从高噪 T-1 到低噪 0）
+            lam_grid = torch.linspace(float(lam_all[-1]), float(lam_all[0]),
+                                      steps, device=hazy.device)
+            ts = torch.argmin(torch.abs(lam_all[None, :] - lam_grid[:, None]), dim=1).long()
+            ts[0] = self.T - 1
+            ts[-1] = 0
+        else:
+            ts = torch.linspace(self.T - 1, 0, steps, device=hazy.device).long()
+
+        prev_x0 = None
+        prev_h = None
+        for i in range(len(ts)):
+            t_idx = int(ts[i].item())
+            t = ts[i].expand(b)
+            out, _ = model(x, t, hazy, t_hat=t_hat)
+            x0 = self.x0_from_out(out, x, t)
+            if clamp_res is not None:
+                x0 = x0.clamp(-clamp_res, clamp_res)
+            if i + 1 == len(ts):
+                x = x0
+                break
+
+            t_next = int(ts[i + 1].item())
+            a_next = alpha_all[t_next]
+            s_cur = sigma_all[t_idx]
+            s_next = sigma_all[t_next]
+            h_cur = lam_all[t_next] - lam_all[t_idx]  # > 0
+
+            if prev_x0 is None or prev_h is None or float(h_cur) <= 1e-6:
+                d_val = x0
+            else:
+                r = prev_h / h_cur
+                d_val = (1.0 + 0.5 / r) * x0 - (0.5 / r) * prev_x0
+
+            x = (s_next / s_cur) * x + a_next * (1.0 - torch.exp(-h_cur)) * d_val
+            prev_x0 = x0
+            prev_h = h_cur
+
+        out = hazy + x
+        return (out, t_hat) if return_trans else out
