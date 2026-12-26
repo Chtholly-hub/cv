@@ -134,6 +134,16 @@ class DehazeDetectPipeline:
         arr = np.asarray(canvas, dtype=np.float32) / 255.0
         return torch.from_numpy(arr).permute(2, 0, 1), scale, (nh, nw), (h, w)
 
+    # ---------------------------------------------------------- 无雾门控
+    @torch.no_grad()
+    def estimate_transmission(self, hazy: torch.Tensor) -> torch.Tensor | None:
+        """仅跑轻量 TransmissionNet（约 3.7 ms），返回 [1, 640, 640] 透射率图。"""
+        if not self.use_trans:
+            return None
+        with torch.amp.autocast("cuda", enabled=self.device.type == "cuda"):
+            t_hat = self.dehaze.transmission(hazy.to(self.device).unsqueeze(0))
+        return None if t_hat is None else t_hat[0]
+
     # ---------------------------------------------------------- 复原
     @torch.no_grad()
     def restore(self, hazy: torch.Tensor, return_conf: bool = True):
@@ -211,24 +221,42 @@ class DehazeDetectPipeline:
     @torch.no_grad()
     def run(self, hazy_pil: Image.Image, mode: str = "restored",
             score_thr: float | None = None, return_images: bool = True,
-            view_mode: str = "aerial") -> dict:
+            view_mode: str = "aerial", fog_gate: bool = False,
+            gate_thr: float = 0.78) -> dict:
         """完整流程。
 
         mode: 'restored' 先复原再检测 | 'hazy' 直接检测 | 'clean' 用清晰图检测
         view_mode: 'aerial' 高视角俯拍主模型 | 'street' 低视角平拍扩展模型
+        fog_gate: 启用无雾门控（若有效区平均透射率 >= gate_thr 则跳过扩散复原直通检测）
         """
         thr = self.score_thr if score_thr is None else score_thr
         img640, scale, new_hw, ori_hw = self._prepare(hazy_pil)
         res: dict = {"mode": mode, "view_mode": view_mode, "scale": scale,
-                     "new_shape": new_hw, "ori_shape": ori_hw}
+                     "new_shape": new_hw, "ori_shape": ori_hw,
+                     "skipped_restore": False, "mean_t": None}
 
-        # 1) 复原
+        # 1) 复原（可选无雾门控：晴朗无雾直接跳过扩散，端到端 ~20 ms / 50 FPS）
         if mode == "restored":
             t0 = time.time()
-            restored640, conf640 = self.restore(img640)
+            skipped = False
+            restored640, conf640 = None, None
+            if fog_gate and self.use_trans:
+                conf_probe = self.estimate_transmission(img640)
+                if conf_probe is not None:
+                    mean_t = float(conf_probe[0, :new_hw[0], :new_hw[1]].mean().item())
+                    res["mean_t"] = mean_t
+                    if mean_t >= gate_thr:
+                        skipped = True
+                        conf640 = conf_probe
+                        restored640 = img640.to(self.device)
+            if not skipped:
+                restored640, conf640 = self.restore(img640)
+                if conf640 is not None:
+                    res["mean_t"] = float(conf640[0, :new_hw[0], :new_hw[1]].mean().item())
             if self.device.type == "cuda":
                 torch.cuda.synchronize()
             res["restore_ms"] = (time.time() - t0) * 1000
+            res["skipped_restore"] = skipped
             det_input = restored640
         else:
             res["restore_ms"] = 0.0
